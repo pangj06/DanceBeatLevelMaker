@@ -14,89 +14,61 @@
     <div class="topbar-actions">
       <button id="btn-load" class="btn">Open Song Folder</button>
       <button id="btn-save" class="btn btn-primary" disabled>Save chart.json</button>
+      <button id="btn-export" class="btn" disabled>Export</button>
+      <button id="btn-import" class="btn">Import</button>
     </div>
   </header>
 
-  <section class="meta-bar">
-    <div class="meta-field">
-      <label>Song</label>
-      <span id="meta-name">— no song loaded —</span>
-    </div>
-    <div class="meta-field">
-      <label>BPM</label>
-      <input type="number" id="meta-bpm" value="120" step="0.01" min="40" max="300">
-    </div>
-    <div class="meta-field">
-      <label>Notes</label>
-      <span id="meta-count">0</span>
-    </div>
-    <div class="meta-field">
-      <label>Snap</label>
-      <select id="meta-snap">
-        <option value="1">1/1 (whole)</option>
-        <option value="0.5">1/2 (half)</option>
-        <option value="1" selected>1/4 (quarter)</option>
-        <option value="0.5">1/8 (eighth)</option>
-        <option value="0.25">1/16 (sixteenth)</option>
-        <option value="0.125">1/32 (thirty-second)</option>
-        <option value="0">free</option>
-      </select>
-    </div>
-    <div class="meta-field">
-      <label>Zoom</label>
-      <input type="range" id="meta-zoom" min="20" max="200" value="60" step="5">
-      <span id="meta-zoom-val">60</span> px/beat
-    </div>
-    <div class="meta-field">
-      <label>Tool</label>
-      <div class="tool-group">
-        <button class="tool-btn active" data-tool="tap">Tap</button>
-        <button class="tool-btn" data-tool="hold">Hold</button>
-      </div>
-    </div>
-    <div class="meta-field">
-      <label>Speed</label>
-      <select id="meta-speed">
-        <option value="380">1 (slow)</option>
-        <option value="280">2</option>
-        <option value="200" selected>3 (default)</option>
-        <option value="150">4</option>
-        <option value="110">5 (fast)</option>
-      </select>
-    </div>
-    <div class="meta-field">
-      <label class="lock-toggle">
-        <input type="checkbox" id="meta-snaptile" checked>
-        <span>Snap holds to tiles</span>
-      </label>
-    </div>
-    <div class="meta-field">
-      <label>Players</label>
-      <select id="meta-players">
-        <option value="1">1P</option>
-        <option value="2">2P</option>
-        <option value="3" selected>3P</option>
-      </select>
-    </div>
-    <div class="meta-field">
-      <label class="lock-toggle">
-        <input type="checkbox" id="meta-lock">
-        <span>🔒 Lock</span>
-      </label>
-    </div>
-  </section>
-
-  <section class="transport">
+  <section class="toolbar">
+    <!-- Transport row -->
     <button id="btn-play" class="btn btn-play" disabled>▶</button>
     <button id="btn-stop" class="btn" disabled>■</button>
     <span id="time-elapsed" class="timecode">0:00.00</span>
     <input type="range" id="seek" class="seek" value="0" min="0" max="1000" step="1" disabled>
     <span id="time-total" class="timecode">0:00.00</span>
-    <div class="transport-help">click = add/del · drag = paint · shift+drag = box-select · shift+click = toggle &nbsp;|&nbsp; Ctrl+Z/Y undo · Ctrl+C/V copy · Del · arrows nudge · I/O loop in/out</div>
+    <span class="toolbar-sep"></span>
+    <!-- Song info -->
+    <span id="meta-name" class="toolbar-song">—</span>
+    <span class="toolbar-dim">BPM</span>
+    <input type="number" id="meta-bpm" value="120" step="0.01" min="40" max="300" class="toolbar-bpm">
+    <span class="toolbar-dim">Notes</span>
+    <span id="meta-count" class="toolbar-notes">0</span>
+    <span class="toolbar-sep"></span>
+    <!-- Tools -->
+    <div class="tool-group">
+      <button class="tool-btn active" data-tool="tap">Tap</button>
+      <button class="tool-btn" data-tool="hold">Hold</button>
+    </div>
+    <select id="meta-snap" class="toolbar-select" title="Snap">
+      <option value="1">1/1</option>
+      <option value="0.5">1/2</option>
+      <option value="1" selected>1/4</option>
+      <option value="0.5">1/8</option>
+      <option value="0.25">1/16</option>
+      <option value="0.125">1/32</option>
+      <option value="0">free</option>
+    </select>
+    <input type="range" id="meta-zoom" min="20" max="200" value="60" step="5" class="toolbar-zoom" title="Zoom">
+    <span id="meta-zoom-val" class="toolbar-dim">60</span>
+    <span class="toolbar-sep"></span>
+    <select id="meta-speed" class="toolbar-select" title="Speed">
+      <option value="380">Spd 1</option>
+      <option value="280">Spd 2</option>
+      <option value="200" selected>Spd 3</option>
+      <option value="150">Spd 4</option>
+      <option value="110">Spd 5</option>
+    </select>
+    <select id="meta-players" class="toolbar-select" title="Players">
+      <option value="1">1P</option>
+      <option value="2">2P</option>
+      <option value="3" selected>3P</option>
+    </select>
+    <label class="toolbar-check" title="Snap holds to tiles"><input type="checkbox" id="meta-snaptile" checked>Tile</label>
+    <label class="toolbar-check" title="Lock editing"><input type="checkbox" id="meta-lock">🔒</label>
+    <button id="btn-stems-toggle" class="btn btn-sm" title="Toggle stems panel">Stems ▾</button>
   </section>
 
-  <section class="stems-panel" id="stems-panel">
-    <div class="stems-header">STEMS</div>
+  <section class="stems-panel collapsed" id="stems-panel">
     <div class="stems-rows" id="stems-rows">
       <div class="stems-empty">no stems loaded</div>
     </div>

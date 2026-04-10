@@ -72,9 +72,11 @@ function stemColor(name) {
 // Mirrors the engine. Used by the floor-preview panel.
 const FLOOR_COLS  = 14;
 const FLOOR_ROWS  = 26;
-const HIT_ROW_FRONT = 20;
-const HIT_ROW_BACK  = 21;
-const LANE_STEP_ROW = [HIT_ROW_BACK, HIT_ROW_FRONT, HIT_ROW_FRONT, HIT_ROW_BACK];
+const JUDGE_ROW = 0;        // termination line — top of wall
+const SPAWN_ROW = 16;       // notes appear here and rise upward
+const PAD_ROW_FRONT = 20;   // staggered foot pads (visual only)
+const PAD_ROW_BACK  = 21;
+const LANE_PAD_ROW = [PAD_ROW_BACK, PAD_ROW_FRONT, PAD_ROW_FRONT, PAD_ROW_BACK];
 const PLAYER_LANE_COLS = {
   1: [[5, 6, 7, 8]],
   2: [[2, 3, 4, 5], [8, 9, 10, 11]],
@@ -155,6 +157,8 @@ const state = {
 const els = {
   load:      document.getElementById('btn-load'),
   save:      document.getElementById('btn-save'),
+  export_:   document.getElementById('btn-export'),
+  import_:   document.getElementById('btn-import'),
   play:      document.getElementById('btn-play'),
   stop:      document.getElementById('btn-stop'),
   seek:      document.getElementById('seek'),
@@ -170,6 +174,8 @@ const els = {
   metaSpeed: document.getElementById('meta-speed'),
   metaSnapTile: document.getElementById('meta-snaptile'),
   metaPlayers: document.getElementById('meta-players'),
+  stemsToggle: document.getElementById('btn-stems-toggle'),
+  stemsPanel: document.getElementById('stems-panel'),
   preview:   document.getElementById('preview-canvas'),
   stemsRows: document.getElementById('stems-rows'),
   wrap:      document.getElementById('timeline-wrap'),
@@ -293,6 +299,7 @@ async function loadSongFromDirectory(dir) {
   els.metaBpm.value         = state.bpm;
   els.metaCount.textContent = state.notes.length;
   els.save.disabled         = false;
+  els.export_.disabled      = false;
   state.dirty               = false;
 
   renderStemsPanel();
@@ -356,19 +363,18 @@ async function loadStems(dir, songJson) {
   state.stems.sort((a, b) => (b.gameplay_score || 0) - (a.gameplay_score || 0));
 }
 
-// ── Save chart.json ─────────────────────────────────────────
-els.save.addEventListener('click', async () => {
-  if (!state.dirHandle || !state.chartJson) return;
+// ── Build chart JSON object (reused by save + export) ──────
+function buildChartOutput() {
   const totalBeats = state.notes.length
     ? Math.max(...state.notes.map(n => n.beat)) + 4
     : 0;
-  const out = {
-    id:         state.chartJson.id,
-    name:       state.chartJson.name,
+  return {
+    id:         state.chartJson?.id || 'untitled',
+    name:       state.chartJson?.name || 'Untitled',
     bpm:        state.bpm,
     totalBeats: Number(totalBeats.toFixed(2)),
-    duration:   state.duration || state.chartJson.duration || 0,
-    mixFile:    state.chartJson.mixFile || '_mix.mp3',
+    duration:   state.duration || state.chartJson?.duration || 0,
+    mixFile:    state.chartJson?.mixFile || '_mix.mp3',
     notes:      state.notes
       .slice()
       .sort((a, b) => a.beat - b.beat)
@@ -383,6 +389,12 @@ els.save.addEventListener('click', async () => {
         return out;
       }),
   };
+}
+
+// ── Save chart.json (to the open folder) ────────────────────
+els.save.addEventListener('click', async () => {
+  if (!state.dirHandle || !state.chartJson) return;
+  const out = buildChartOutput();
   try {
     const fh = await state.dirHandle.getFileHandle('chart.json', { create: true });
     const w = await fh.createWritable();
@@ -393,6 +405,65 @@ els.save.addEventListener('click', async () => {
   } catch (err) {
     status('Save failed: ' + err.message, 'error');
   }
+});
+
+// ── Export chart.json (download to disk) ────────────────────
+els.export_.addEventListener('click', () => {
+  const out = buildChartOutput();
+  const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${out.id || 'chart'}.chart.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  status(`Exported ${out.notes.length} notes as ${a.download}`, 'ok');
+});
+
+// ── Import chart.json (load from file picker) ──────────────
+els.import_.addEventListener('click', () => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.json';
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = JSON.parse(text);
+      if (!imported.notes || !Array.isArray(imported.notes)) {
+        status('Invalid chart file — no notes array found', 'error');
+        return;
+      }
+      pushHistory();
+      state.notes = imported.notes.map(n => ({
+        beat:        Number(n.beat),
+        lane:        Number(n.lane),
+        type:        n.type || 'tap',
+        lengthBeats: n.type === 'hold' ? (Number(n.lengthBeats) || 1) : 0,
+        source:      n.source || null,
+      })).sort((a, b) => a.beat - b.beat);
+      // Optionally update BPM if the imported chart carries one
+      if (imported.bpm && Number.isFinite(imported.bpm)) {
+        state.bpm = imported.bpm;
+        els.metaBpm.value = state.bpm;
+      }
+      if (imported.name && state.chartJson) {
+        state.chartJson.name = imported.name;
+        els.metaName.textContent = imported.name;
+      }
+      state.selection.clear();
+      els.metaCount.textContent = state.notes.length;
+      state.dirty = true;
+      draw();
+      status(`Imported ${state.notes.length} notes from ${file.name}`, 'ok');
+    } catch (err) {
+      status('Import failed: ' + err.message, 'error');
+    }
+  });
+  input.click();
 });
 
 // ── BPM ─────────────────────────────────────────────────────
@@ -437,6 +508,13 @@ els.metaLock.addEventListener('change', () => {
   state.locked = els.metaLock.checked;
   els.wrap.classList.toggle('locked', state.locked);
   status(state.locked ? 'Editor locked — clicks will not modify notes.' : 'Editor unlocked.');
+});
+
+// ── Stems panel toggle ──────────────────────────────────────
+els.stemsToggle.addEventListener('click', () => {
+  els.stemsPanel.classList.toggle('collapsed');
+  els.stemsToggle.textContent = els.stemsPanel.classList.contains('collapsed')
+    ? 'Stems ▾' : 'Stems ▴';
 });
 
 // ── Scroll speed (msPerRow) ─────────────────────────────────
@@ -511,6 +589,13 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       deleteSelection();
     }
+    return;
+  }
+
+  // X = clear all notes inside the loop I/O region
+  if (e.key === 'x' || e.key === 'X') {
+    e.preventDefault();
+    clearLoopRegion();
     return;
   }
 
@@ -704,6 +789,27 @@ function selectIndices(indices) {
   state.selection = new Set(indices);
   draw();
 }
+function clearLoopRegion() {
+  const range = getLoopBeatRange();
+  if (!range) {
+    status('Set loop IN (I) and loop OUT (O) first to define the region', 'error');
+    return;
+  }
+  const before = state.notes.length;
+  pushHistory();
+  state.notes = state.notes.filter(n => n.beat < range[0] || n.beat > range[1]);
+  const removed = before - state.notes.length;
+  if (removed === 0) {
+    status('No notes in the loop region to clear');
+    return;
+  }
+  state.selection.clear();
+  els.metaCount.textContent = state.notes.length;
+  state.dirty = true;
+  draw();
+  status(`Cleared ${removed} notes from loop region (beat ${range[0].toFixed(1)}-${range[1].toFixed(1)})`, 'ok');
+}
+
 function deleteSelection() {
   if (state.selection.size === 0) return;
   pushHistory();
@@ -1068,64 +1174,89 @@ function drawPreview() {
     }
   }
 
-  // ── Lane connectors (player dim colour) from row 2 → padRow ──
+  // ── Lane columns (full player colour) from row 0 → padRow ──
   for (let p = 0; p < lanes.length; p++) {
-    const dim = PLAYER_DIM_HEX[p];
-    pctx.fillStyle = dim;
+    pctx.fillStyle = PLAYER_HEX[p];
     for (let li = 0; li < lanes[p].length; li++) {
       const col = lanes[p][li];
-      const padRow = LANE_STEP_ROW[li] || HIT_ROW_FRONT;
-      for (let r = 2; r < padRow; r++) {
+      const padRow = LANE_PAD_ROW[li] || PAD_ROW_FRONT;
+      for (let r = 0; r < padRow; r++) {
         drawCell(ox, oy, cell, r, col);
       }
     }
   }
 
-  // ── Hit pads (player colour) ──
+  // ── Hit pads (white) ──
+  pctx.fillStyle = '#ffffff';
   for (let p = 0; p < lanes.length; p++) {
-    pctx.fillStyle = PLAYER_HEX[p];
     for (let li = 0; li < lanes[p].length; li++) {
       const col = lanes[p][li];
-      const row = LANE_STEP_ROW[li] || HIT_ROW_FRONT;
+      const row = LANE_PAD_ROW[li] || PAD_ROW_FRONT;
       drawCell(ox, oy, cell, row, col);
     }
   }
 
-  // ── Scrolling notes for current playback time ──
-  // Mirror the engine: each chart note expands to one note per player,
-  // each note's row = (now - spawnMs) / msPerRow.
+  // ── Termination line at JUDGE_ROW (white, row 0) ──
+  pctx.fillStyle = '#ffffff';
+  for (let p = 0; p < lanes.length; p++) {
+    for (const col of lanes[p]) {
+      drawCell(ox, oy, cell, JUDGE_ROW, col);
+    }
+  }
+
+  // ── Scrolling notes (UPWARD toward row 0) ──
+  // Notes spawn at SPAWN_ROW and rise toward JUDGE_ROW. They stop
+  // at row 0 and flash green briefly.
   if (state.audio) {
     const now = state.audio.currentTime * 1000;
     const beatMs = 60000 / state.bpm;
+    const leadInMs = SPAWN_ROW * state.msPerRow;
 
     for (const n of state.notes) {
-      const beatTimeMs = n.beat * beatMs;
+      const beatTimeMs = n.beat * beatMs + leadInMs;
       const lengthBeats = n.type === 'hold' ? (n.lengthBeats || 1) : 0;
       for (let p = 0; p < lanes.length; p++) {
         const playerLanes = lanes[p];
         const laneIdx = n.lane % playerLanes.length;
         const col = playerLanes[laneIdx];
-        const stepRow = LANE_STEP_ROW[laneIdx] || HIT_ROW_FRONT;
-        const spawnMs = beatTimeMs - stepRow * state.msPerRow;
+        const spawnMs = beatTimeMs - SPAWN_ROW * state.msPerRow;
         const elapsedSinceSpawn = now - spawnMs;
-        if (elapsedSinceSpawn < 0) continue; // not spawned yet
-        const headRow = elapsedSinceSpawn / state.msPerRow;
+        if (elapsedSinceSpawn < 0) continue;
+        // Upward: starts at SPAWN_ROW, decreases toward 0
+        const headRow = SPAWN_ROW - (elapsedSinceSpawn / state.msPerRow);
+        if (headRow > SPAWN_ROW + 2) continue; // not visible yet
+
+        const pastJudge = headRow < JUDGE_ROW;
+        const fadeAmount = JUDGE_ROW - headRow;
+
         if (n.type === 'hold' && lengthBeats > 0) {
           const holdRows = Math.round(lengthBeats * beatMs / state.msPerRow);
-          const tailRow = headRow - holdRows;
-          // If the entire bar has scrolled past the visible area, skip
-          if (tailRow > FLOOR_ROWS) continue;
-          if (headRow < 0) continue;
-          pctx.fillStyle = HOLD_HEX;
-          for (let rr = Math.ceil(tailRow); rr <= Math.floor(headRow); rr++) {
-            if (rr < 0 || rr >= FLOOR_ROWS) continue;
-            drawCell(ox, oy, cell, rr, col);
+          if (pastJudge) {
+            if (fadeAmount < 6) {
+              pctx.fillStyle = '#00ff66';
+              drawCell(ox, oy, cell, JUDGE_ROW, col);
+            }
+          } else {
+            const displayHead = Math.max(JUDGE_ROW, Math.round(headRow));
+            const displayTail = Math.min(SPAWN_ROW, displayHead + holdRows);
+            pctx.fillStyle = HOLD_HEX;
+            for (let rr = displayHead; rr <= displayTail; rr++) {
+              if (rr >= 0 && rr < FLOOR_ROWS) drawCell(ox, oy, cell, rr, col);
+            }
           }
         } else {
-          const r = Math.round(headRow);
-          if (r < 0 || r >= FLOOR_ROWS) continue;
-          pctx.fillStyle = PLAYER_HEX[p];
-          drawCell(ox, oy, cell, r, col);
+          if (pastJudge) {
+            if (fadeAmount < 6) {
+              pctx.fillStyle = '#00ff66';
+              drawCell(ox, oy, cell, JUDGE_ROW, col);
+            }
+          } else {
+            const r = Math.max(JUDGE_ROW, Math.round(headRow));
+            if (r >= 0 && r < FLOOR_ROWS) {
+              pctx.fillStyle = '#ffffff';
+              drawCell(ox, oy, cell, r, col);
+            }
+          }
         }
       }
     }
@@ -1284,6 +1415,18 @@ function findNoteAt(beat, lane) {
   });
 }
 
+// Check if the click is near the TAIL (bottom edge) of a hold note.
+// Returns the hold note if so, null otherwise. The "tail zone" is the
+// last ~0.5 beats of the hold's visual extent.
+function findHoldTailAt(beat, lane) {
+  const tol = 0.5;
+  return state.notes.find(n => {
+    if (n.lane !== lane || n.type !== 'hold') return false;
+    const tailBeat = n.beat + (n.lengthBeats || 1);
+    return Math.abs(beat - tailBeat) <= tol;
+  }) || null;
+}
+
 els.canvas.addEventListener('mousedown', (ev) => {
   if (!state.duration) return;
   if (state.locked) return;
@@ -1298,6 +1441,16 @@ els.canvas.addEventListener('mousedown', (ev) => {
     }
     return;
   }
+  // ── HOLD TAIL RESIZE (works in any tool mode) ──────────
+  // If clicking near the bottom edge of a hold, start a resize drag.
+  const holdTail = findHoldTailAt(cell.beat, cell.lane);
+  if (holdTail) {
+    pushHistory();
+    state.holdResize = holdTail;
+    state.isDragging = true;
+    return;
+  }
+
   const existing = findNoteAt(cell.beat, cell.lane);
 
   // ── HOLD mode ──────────────────────────────────────────
@@ -1386,6 +1539,19 @@ els.canvas.addEventListener('mousemove', (ev) => {
   if (state.locked) return;
   const cell = eventToCell(ev);
 
+  // ── HOLD RESIZE DRAG ──
+  if (state.holdResize) {
+    const note = state.holdResize;
+    const minLen = state.snapBeats > 0 ? state.snapBeats : 0.25;
+    let newLen = Math.max(minLen, cell.beat - note.beat);
+    if (state.snapToTile) newLen = snapHoldToTiles(newLen);
+    else if (state.snapBeats > 0) newLen = Math.round(newLen / state.snapBeats) * state.snapBeats;
+    note.lengthBeats = newLen;
+    state.dirty = true;
+    draw();
+    return;
+  }
+
   // ── BOX SELECT (shift+drag in empty space) ──
   if (state.boxSelect) {
     const rect = els.canvas.getBoundingClientRect();
@@ -1434,6 +1600,11 @@ els.canvas.addEventListener('mousemove', (ev) => {
 });
 
 window.addEventListener('mouseup', () => {
+  // Finalize hold resize
+  if (state.holdResize) {
+    state.holdResize = null;
+    draw();
+  }
   if (state.pendingHold && state.tool === 'hold') {
     pushHistory();
     let len = state.pendingHold.lengthBeats;
@@ -1571,17 +1742,31 @@ function renderStemsPanel() {
     row.appendChild(cnt);
 
     // Per-stem lane override (used by both single fill and auto-fill-all)
+    // "Spread" cycles 0→1→2→3 across consecutive onsets so melodies
+    // move the player across lanes instead of tapping one foot.
     const laneSel = document.createElement('select');
     laneSel.className = 'stem-btn';
-    laneSel.title = 'Default lane for this stem';
+    laneSel.title = 'Lane assignment for this stem';
     for (let i = 0; i < 4; i++) {
       const opt = document.createElement('option');
       opt.value = String(i);
       opt.textContent = `L${i}`;
-      if (stem.defaultLane === i) opt.selected = true;
+      if (stem.defaultLane === i && !stem.spreadLanes) opt.selected = true;
       laneSel.appendChild(opt);
     }
-    laneSel.addEventListener('change', () => { stem.defaultLane = parseInt(laneSel.value, 10); });
+    const spreadOpt = document.createElement('option');
+    spreadOpt.value = 'spread';
+    spreadOpt.textContent = 'Spread';
+    if (stem.spreadLanes) spreadOpt.selected = true;
+    laneSel.appendChild(spreadOpt);
+    laneSel.addEventListener('change', () => {
+      if (laneSel.value === 'spread') {
+        stem.spreadLanes = true;
+      } else {
+        stem.spreadLanes = false;
+        stem.defaultLane = parseInt(laneSel.value, 10);
+      }
+    });
     row.appendChild(laneSel);
 
     // Tap / Hold mode toggle
@@ -1624,10 +1809,18 @@ function renderStemsPanel() {
     // Single-stem auto-fill (uses the row's lane + mode setting, no prompt)
     const fill = document.createElement('button');
     fill.className = 'stem-btn';
-    fill.textContent = '⤓ fill';
-    fill.title = `Auto-fill this stem into L${stem.defaultLane} as ${stem.defaultUseHold ? 'holds' : 'taps'}`;
-    fill.addEventListener('click', () => autoFillOneStem(stem));
+    fill.textContent = '⤓ fill all';
+    fill.title = `Auto-fill this stem into L${stem.defaultLane} (full song)`;
+    fill.addEventListener('click', () => autoFillOneStem(stem, false));
     row.appendChild(fill);
+
+    // Region-only fill (uses loop I/O markers)
+    const fillReg = document.createElement('button');
+    fillReg.className = 'stem-btn';
+    fillReg.textContent = '⤓ fill I/O';
+    fillReg.title = `Auto-fill this stem into L${stem.defaultLane} (loop region only)`;
+    fillReg.addEventListener('click', () => autoFillOneStem(stem, true));
+    row.appendChild(fillReg);
 
     els.stemsRows.appendChild(row);
   }
@@ -1673,13 +1866,27 @@ function switchAudioSource(source) {
 
 // Single-stem fill: uses the stem's saved lane + tap/hold mode.
 // Holds are emitted with length = gap-to-next-onset, capped at 4 beats.
-function autoFillOneStem(stem) {
-  const result = fillStemIntoChart(stem);
-  status(`Auto-fill ${stem.name}: +${result.taps} taps, +${result.holds} holds${result.skipped ? `, ${result.skipped} dupes skipped` : ''}`, 'ok');
+function autoFillOneStem(stem, regionOnly = false) {
+  const range = regionOnly ? getLoopBeatRange() : null;
+  if (regionOnly && !range) {
+    status('Set loop IN (I) and loop OUT (O) first to define the region', 'error');
+    return;
+  }
+  pushHistory();
+  const result = fillStemIntoChart(stem, range);
+  const label = range ? `region ${range[0].toFixed(1)}-${range[1].toFixed(1)}` : 'full';
+  status(`Auto-fill ${stem.name} (${label}): +${result.taps} taps, +${result.holds} holds${result.skipped ? `, ${result.skipped} dupes skipped` : ''}`, 'ok');
   state.notes.sort((a, b) => a.beat - b.beat);
   els.metaCount.textContent = state.notes.length;
   state.dirty = true;
   draw();
+}
+
+function getLoopBeatRange() {
+  if (state.loopIn != null && state.loopOut != null && state.loopOut > state.loopIn) {
+    return [state.loopIn, state.loopOut];
+  }
+  return null;
 }
 
 // Auto-fill ALL stems using each one's saved lane + tap/hold setting.
@@ -1709,22 +1916,30 @@ function autoFillAllStems() {
 // Internal: fill one stem into the chart using its current settings.
 // Returns { taps, holds, skipped } for status reporting. Honours snap
 // to beat AND snap to tile when emitting holds.
-function fillStemIntoChart(stem) {
+// Optional beatRange = [minBeat, maxBeat] restricts to that region.
+function fillStemIntoChart(stem, beatRange = null) {
   let taps = 0, holds = 0, skipped = 0;
-  const lane = stem.defaultLane ?? 1;
+  const spread = !!stem.spreadLanes;
+  const fixedLane = stem.defaultLane ?? 1;
   const useHold = !!stem.defaultUseHold;
   const onsets = stem.onsets || [];
+  let spreadIdx = 0; // cycles 0→1→2→3 in spread mode
+
   for (let i = 0; i < onsets.length; i++) {
     const t = onsets[i];
     const beat = timeToBeat(t);
     const snappedBeat = state.snapBeats > 0 ? snapBeat(beat) : beat;
 
+    // Region filter: skip onsets outside the specified range
+    if (beatRange && (snappedBeat < beatRange[0] || snappedBeat > beatRange[1])) continue;
+
     // Engine cap: max 2 simultaneous notes per beat across all lanes.
     if (countNotesAtBeat(snappedBeat) >= 2) { skipped++; continue; }
 
+    // Lane: fixed or cycling spread
+    const lane = spread ? (spreadIdx % LANE_COUNT) : fixedLane;
+
     if (useHold) {
-      // Hold length = gap to the next onset, capped at 4 beats and
-      // floored at 0.5 beats. Snapped to whole tiles if that's enabled.
       const tNext = (i + 1 < onsets.length) ? onsets[i + 1] : (t + (60 / state.bpm));
       let lengthBeats = Math.min(4, Math.max(0.5, timeToBeat(tNext) - snappedBeat));
       if (state.snapToTile) lengthBeats = snapHoldToTiles(lengthBeats);
@@ -1747,6 +1962,7 @@ function fillStemIntoChart(stem) {
       });
       taps++;
     }
+    spreadIdx++;
   }
   return { taps, holds, skipped };
 }
